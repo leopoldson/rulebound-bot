@@ -43,6 +43,8 @@ class Condition(Base):
     red_flag: Mapped[bool] = mapped_column(Boolean, default=False)  # True: "Present" is the bad answer
     on_fail: Mapped[str] = mapped_column(String(20), default="flag")  # "hard_stop" | "flag"
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    good_label: Mapped[str | None] = mapped_column(String(30), nullable=True)  # button text, passing answer
+    bad_label: Mapped[str | None] = mapped_column(String(30), nullable=True)  # button text, failing answer
 
 
 class RunSession(Base):
