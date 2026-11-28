@@ -5,7 +5,7 @@ from datetime import datetime, time as dtime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy import text as sa_text
 from telegram import BotCommand
 from telegram import InlineKeyboardButton as Btn
@@ -21,13 +21,34 @@ OWNER = int(os.environ["OWNER_ID"])
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Africa/Lagos"))
 LEAD_MIN = 30  # heads-up before red folder news
 
+# Fixed daily alerts (Mon-Fri), times in TZ_NAME. EDIT THESE.
+DAILY_ALERTS = [
+    ("02:00", "Check the charts"),
+    ("02:30", "Check the charts"),
+    ("03:00", "Check the charts"),
+    ("03:30", "Check the charts"),
+    ("04:00", "Check the charts"),
+    ("04:30", "Check the charts"),
+    ("06:30", "Check the charts"),
+    ("07:00", "Check the charts"),
+    ("07:30", "Check the charts"),
+    ("08:00", "Check the charts"),
+    ("08:30", "Check the charts"),
+    ("09:00", "Check the charts"),
+    ("09:30", "Check the charts"),
+    ("10:00", "Check the charts"),
+    ("10:30", "Check the charts"),
+    ("11:00", "Check the charts"),
+    ("11:30", "Check the charts"),
+    ("12:00", "Check the charts"),
+]
+
 HELP = (
-    "/run – run a checklist (pick pair, then stage; unfinished stages resume)\n"
-    "/remind 06:30 – daily reminder to run a stage (Mon–Fri; add 'daily' for weekends)\n"
-    "/news 13:30 [tomorrow|YYYY-MM-DD] [note] – red folder news alert\n"
-    "/reminders – view or delete reminders\n"
-    "/addpair NAME · /delpair NAME – manage your pairs\n\n"
-    f"Times are {TZ.key} time."
+    "/run – run a checklist\n"
+    "/news 13:30 – red folder news alert today\n"
+    "/reminders – view/delete alerts\n\n"
+    "Pairs: /addpair NAME · /delpair NAME\n"
+    f"Times: {TZ.key}"
 )
 
 
@@ -113,9 +134,9 @@ async def show_next(q, db, sess):
     await q.edit_message_text(txt, reply_markup=kb)
 
 
-def pair_buttons(db, stage_id):
+def pairs_markup(db):
     pairs = db.scalars(select(Instrument).where(Instrument.user_id == OWNER).order_by(Instrument.position)).all()
-    return Markup([[Btn(p.name, callback_data=f"s:{p.id}:{stage_id}")] for p in pairs])
+    return Markup([[Btn(p.name, callback_data=f"i:{p.id}")] for p in pairs])
 
 
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -127,9 +148,7 @@ async def cmd_run(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not is_owner(update):
         return
     with SessionLocal() as db:
-        pairs = db.scalars(select(Instrument).where(Instrument.user_id == OWNER)
-                           .order_by(Instrument.position)).all()
-    kb = Markup([[Btn(p.name, callback_data=f"i:{p.id}")] for p in pairs])
+        kb = pairs_markup(db)
     await update.message.reply_text("What are you trading?", reply_markup=kb)
 
 
@@ -166,27 +185,25 @@ def parse_hm(s):
     return (h, mi) if h < 24 and mi < 60 else None
 
 
-def schedule(jq, r):
-    if r.kind == "checklist":
-        h, mi = map(int, r.time_of_day.split(":"))
-        jq.run_daily(fire_checklist, time=dtime(h, mi, tzinfo=TZ),
-                     days=tuple(int(d) for d in r.days.split(",")), name=f"r{r.id}", data=r.id)
-    else:
-        event = aware(r.event_at)
-        heads_up = event - timedelta(minutes=r.lead_minutes)
-        if heads_up > datetime.now(timezone.utc):
-            jq.run_once(fire_news, when=heads_up, name=f"r{r.id}", data=(r.id, "soon"))
-        if event > datetime.now(timezone.utc):
-            jq.run_once(fire_news, when=event, name=f"r{r.id}", data=(r.id, "now"))
+def schedule(jq, r):  # one-off red folder news alert
+    event = aware(r.event_at)
+    heads_up = event - timedelta(minutes=r.lead_minutes)
+    if heads_up > datetime.now(timezone.utc):
+        jq.run_once(fire_news, when=heads_up, name=f"r{r.id}", data=(r.id, "soon"))
+    if event > datetime.now(timezone.utc):
+        jq.run_once(fire_news, when=event, name=f"r{r.id}", data=(r.id, "now"))
 
 
-async def fire_checklist(ctx: ContextTypes.DEFAULT_TYPE):
-    with SessionLocal() as db:
-        r = db.get(Reminder, ctx.job.data)
-        stage = db.get(Stage, r.stage_id) if r else None
-    if stage:
-        kb = Markup([[Btn("▶️ Start", callback_data=f"p:{stage.id}")]])
-        await ctx.bot.send_message(OWNER, f"⏰ Time to run: {stage.name}", reply_markup=kb)
+def schedule_daily(jq):
+    for hhmm, msg in DAILY_ALERTS:
+        h, mi = map(int, hhmm.split(":"))
+        jq.run_daily(fire_daily, time=dtime(h, mi, tzinfo=TZ), days=(0, 1, 2, 3, 4),
+                     name=f"daily{hhmm}", data=msg)
+
+
+async def fire_daily(ctx: ContextTypes.DEFAULT_TYPE):
+    kb = Markup([[Btn("▶️ Run checklist", callback_data="run")]])
+    await ctx.bot.send_message(OWNER, f"⏰ {ctx.job.data}", reply_markup=kb)
 
 
 async def fire_news(ctx: ContextTypes.DEFAULT_TYPE):
@@ -204,28 +221,12 @@ async def fire_news(ctx: ContextTypes.DEFAULT_TYPE):
     await ctx.bot.send_message(OWNER, msg)
 
 
-async def cmd_remind(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    if not is_owner(update):
-        return
-    hm = parse_hm(ctx.args[0] if ctx.args else None)
-    if not hm:
-        await update.message.reply_text("Usage: /remind 06:30  (add 'daily' to include weekends)")
-        return
-    span = "d" if "daily" in [a.lower() for a in ctx.args[1:]] else "w"
-    with SessionLocal() as db:
-        stages = db.scalars(select(Stage).where(Stage.user_id == OWNER).order_by(Stage.position)).all()
-    code = f"{hm[0]:02d}{hm[1]:02d}"
-    kb = Markup([[Btn(s.name, callback_data=f"rm:{code}:{span}:{s.id}")] for s in stages])
-    await update.message.reply_text(f"Which stage should I remind you to run at {code[:2]}:{code[2:]}?",
-                                    reply_markup=kb)
-
-
 async def cmd_news(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not is_owner(update):
         return
     hm = parse_hm(ctx.args[0] if ctx.args else None)
     if not hm:
-        await update.message.reply_text("Usage: /news 13:30 [tomorrow|YYYY-MM-DD] [note]")
+        await update.message.reply_text("Usage: /news 13:30  (add a note after the time if you like)")
         return
     rest, day = ctx.args[1:], datetime.now(TZ).date()
     try:
@@ -253,19 +254,16 @@ async def cmd_news(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 def reminders_view(db):
     rows = []
-    for r in db.scalars(select(Reminder).where(Reminder.user_id == OWNER).order_by(Reminder.id)):
-        if r.kind == "checklist":
-            label = (f"{db.get(Stage, r.stage_id).name} {r.time_of_day} "
-                     + ("daily" if r.days.count(",") == 6 else "Mon–Fri"))
-        else:
-            when = aware(r.event_at).astimezone(TZ)
-            if when < datetime.now(TZ):
-                continue
-            label = f"News {when:%a %d %b %H:%M}"
-        rows.append([Btn("🗑 " + label, callback_data=f"d:{r.id}")])
+    for r in db.scalars(select(Reminder).where(Reminder.user_id == OWNER, Reminder.kind == "news")
+                        .order_by(Reminder.id)):
+        when = aware(r.event_at).astimezone(TZ)
+        if when < datetime.now(TZ):
+            continue
+        rows.append([Btn(f"🗑 News {when:%a %d %b %H:%M}", callback_data=f"d:{r.id}")])
+    head = "Daily (Mon–Fri):\n" + "\n".join(f"{t} – {m}" for t, m in DAILY_ALERTS) + "\n\n"
     if not rows:
-        return "No reminders yet. Try /remind 06:30 or /news 13:30", None
-    return "Your reminders (tap to delete):", Markup(rows)
+        return head + "No news alerts set. Try /news 13:30", None
+    return head + "News alerts (tap to delete):", Markup(rows)
 
 
 async def cmd_reminders(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -295,9 +293,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             stages = db.scalars(select(Stage).where(Stage.user_id == OWNER).order_by(Stage.position)).all()
             kb = Markup([[Btn(("▶ " if s.id in open_stages else "") + s.name,
                               callback_data=f"s:{inst.id}:{s.id}")] for s in stages])
-            await q.edit_message_text(f"{inst.name}: which stage? (▶ = unfinished)", reply_markup=kb)
-        elif kind == "p":  # from an alert: stage known, pick pair
-            await q.edit_message_text("What are you trading?", reply_markup=pair_buttons(db, int(rest[0])))
+            await q.edit_message_text(f"{inst.name} Checklist", reply_markup=kb)
+        elif kind == "run":  # from a daily alert
+            await q.edit_message_text("What are you trading?", reply_markup=pairs_markup(db))
         elif kind == "s":  # start or resume (pair, stage)
             inst, stage_id = db.get(Instrument, int(rest[0])), int(rest[1])
             if not inst:
@@ -339,16 +337,6 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             db.commit()
             txt, kb = summary(db, db.get(RunSession, sid))
             await q.edit_message_text(txt, reply_markup=kb)
-        elif kind == "rm":  # reminder stage chosen
-            hhmm, span, stage_id = rest[0], rest[1], int(rest[2])
-            r = Reminder(user_id=OWNER, kind="checklist", stage_id=stage_id,
-                         time_of_day=f"{hhmm[:2]}:{hhmm[2:]}",
-                         days="0,1,2,3,4,5,6" if span == "d" else "0,1,2,3,4")
-            db.add(r)
-            db.commit()
-            schedule(ctx.application.job_queue, r)
-            await q.edit_message_text(f"⏰ Set: {db.get(Stage, stage_id).name} at {r.time_of_day} "
-                                      f"({'every day' if span == 'd' else 'Mon–Fri'}).")
         elif kind == "d":  # delete reminder
             r = db.get(Reminder, int(rest[0]))
             if r:
@@ -377,11 +365,14 @@ class Health(BaseHTTPRequestHandler):
 
 async def post_init(app: Application):
     with SessionLocal() as db:
+        db.execute(delete(Reminder).where(Reminder.kind == "checklist"))  # old dynamic reminders
+        db.commit()
         for r in db.scalars(select(Reminder).where(Reminder.user_id == OWNER)):
             schedule(app.job_queue, r)
+    schedule_daily(app.job_queue)
     await app.bot.set_my_commands([
-        BotCommand("run", "Run a checklist"), BotCommand("remind", "Daily checklist reminder"),
-        BotCommand("news", "Red folder news alert"), BotCommand("reminders", "View/delete reminders"),
+        BotCommand("run", "Run a checklist"), BotCommand("news", "Red folder news alert"),
+        BotCommand("reminders", "View/delete alerts"),
         BotCommand("addpair", "Add a pair"), BotCommand("delpair", "Remove a pair")])
 
 
@@ -399,7 +390,6 @@ def main():
     app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(post_init).build()
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("run", cmd_run))
-    app.add_handler(CommandHandler("remind", cmd_remind))
     app.add_handler(CommandHandler("news", cmd_news))
     app.add_handler(CommandHandler("reminders", cmd_reminders))
     app.add_handler(CommandHandler("addpair", cmd_addpair))
