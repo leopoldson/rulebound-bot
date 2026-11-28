@@ -295,7 +295,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             stages = db.scalars(select(Stage).where(Stage.user_id == OWNER).order_by(Stage.position)).all()
             kb = Markup([[Btn(("▶ " if s.id in open_stages else "") + s.name,
                               callback_data=f"s:{inst.id}:{s.id}")] for s in stages])
-            await q.edit_message_text(f"{inst.name} Checklist{PAD}", reply_markup=kb)
+            await q.edit_message_text(f"{inst.name} + Checklist" "\u2800" * 22, reply_markup=kb)
         elif kind == "run":  # from a daily alert
             await q.edit_message_text("What are you trading?", reply_markup=pairs_markup(db))
         elif kind == "s":  # start or resume (pair, stage)
