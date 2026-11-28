@@ -21,6 +21,8 @@ OWNER = int(os.environ["OWNER_ID"])
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Africa/Lagos"))
 LEAD_MIN = 30  # heads-up before red folder news
 
+PAD = "\u2800" * 30
+
 # Fixed daily alerts (Mon-Fri), times in TZ_NAME. EDIT THESE.
 DAILY_ALERTS = [
     ("02:00", "Check the charts"),
@@ -293,7 +295,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             stages = db.scalars(select(Stage).where(Stage.user_id == OWNER).order_by(Stage.position)).all()
             kb = Markup([[Btn(("▶ " if s.id in open_stages else "") + s.name,
                               callback_data=f"s:{inst.id}:{s.id}")] for s in stages])
-            await q.edit_message_text(f"        {inst.name} Checklist       ", reply_markup=kb)
+            await q.edit_message_text(f"{inst.name} Checklist{PAD}", reply_markup=kb)
         elif kind == "run":  # from a daily alert
             await q.edit_message_text("What are you trading?", reply_markup=pairs_markup(db))
         elif kind == "s":  # start or resume (pair, stage)
