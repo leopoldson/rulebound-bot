@@ -2,6 +2,7 @@ import os
 from datetime import datetime, timezone
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, String, Text, create_engine
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 url = os.environ["DATABASE_URL"].replace("postgres://", "postgresql://", 1)
@@ -22,6 +23,7 @@ class Checklist(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
     name: Mapped[str] = mapped_column(String(100))
+    after_message: Mapped[str | None] = mapped_column(Text, nullable=True)  # sent once a run finishes (trade management)
 
 
 class Stage(Base):
@@ -31,6 +33,7 @@ class Stage(Base):
     checklist_id: Mapped[int] = mapped_column(ForeignKey("checklists.id"))
     name: Mapped[str] = mapped_column(String(100))
     position: Mapped[int]
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_text("false"))  # retired, never deleted
 
 
 class Condition(Base):
@@ -45,6 +48,9 @@ class Condition(Base):
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     good_label: Mapped[str | None] = mapped_column(String(30), nullable=True)  # button text, passing answer
     bad_label: Mapped[str | None] = mapped_column(String(30), nullable=True)  # button text, failing answer
+    reply_good: Mapped[str | None] = mapped_column(Text, nullable=True)  # message shown after the passing answer
+    reply_bad: Mapped[str | None] = mapped_column(Text, nullable=True)  # message shown after the failing answer
+    recheck: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_text("false"))  # asked again at the end
 
 
 class RunSession(Base):
@@ -59,13 +65,13 @@ class RunSession(Base):
 
 
 class Answer(Base):
-    """Append-only: a changed answer is a NEW row. Latest row per condition wins."""
+    """Append-only: a changed answer is a NEW row. Latest row per condition wins. passed=None means 'undone with Back'."""
     __tablename__ = "answers"
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
     session_id: Mapped[int] = mapped_column(ForeignKey("sessions.id"), index=True)
     condition_id: Mapped[int] = mapped_column(ForeignKey("conditions.id"))
-    passed: Mapped[bool] = mapped_column(Boolean)
+    passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
