@@ -71,9 +71,15 @@ STAGES = [
         ("CISD formed slowly by many candles → low probability", "R", "F"),
         ("trading reversals → set conservative targets", "C", "F"),
     ]),
-    ("Trade management", [
-        ("entering from the 3rd CSD (trades too high up in the range)", "R", "F"),
-        ("going breakeven where we anticipate gap fill → low probability", "R", "F"),
-    ]),
 ]
 DEFAULT_PAIRS = ["NQ", "ES", "YM", "Gold"]  # edit in Telegram with /addpair and /delpair
+
+# Sent after a run finishes (it is not a checklist section). Edit it in Telegram with /aftermessage.
+AFTER_MESSAGE = (
+    "Trade management\n\n"
+    "Do:\n"
+    "- Set alerts to remove limits after a trade is finished.\n"
+    "- Trail stops correctly to the EQ of the LTF range after it reaches EQ.\n\n"
+    "Don't:\n"
+    "- Go breakeven when you anticipate a gap fill."
+)
